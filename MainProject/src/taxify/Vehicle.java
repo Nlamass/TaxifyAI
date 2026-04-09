@@ -64,7 +64,8 @@ public abstract class Vehicle implements IVehicle {
     public void startService() {
         // set destination to the service drop-off location, and status to "service"
         this.destination = this.service.getDropoffLocation();
-        this.status = VehicleStatus.SERVICE;
+        this.route = new Route(this.location, this.destination);
+	this.status = VehicleStatus.SERVICE;
         
     }
 
