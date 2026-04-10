@@ -2,139 +2,229 @@ package taxify;
 
 import java.util.List;
 
+//taxiCompany manages users, vehicles, and services. it also acts as a Subject in the Observer pattern
 public class TaxiCompany implements ITaxiCompany, ISubject {
-	private String name;
+    	private String name;
     	private List<IUser> users;
     	private List<IVehicle> vehicles;
-    	private int totalServices;
-    	private IObserver observer;
+    	private int totalServices;     //tracks number of active services
+    	private IObserver observer;    //observer for notifications
 
-	public TaxiCompany(String name, List<IUser> users, List<IVehicle> vehicles) {
+    	public TaxiCompany(String name, List<IUser> users, List<IVehicle> vehicles) {
         	this.name = name;
         	this.users = users;
         	this.vehicles = vehicles;
         	this.totalServices = 0;
 
-        	for (IUser user : this.users) {
+        	//link all users and vehicles to this company
+        	for (IUser user : this.users)       
             		user.setCompany(this);
-        	}
 
-        	for (IVehicle vehicle : this.vehicles) {
+        	for (IVehicle vehicle : this.vehicles) 
             		vehicle.setCompany(this);
-        	}
     	}
 
-    	@Override
-    	public String getName() {
-        	// return name
-    		return this.name;
+    	@Override public String getName(){
+		return this.name;
 	}
 
-    	@Override
-    	public int getTotalServices() {
-        	// return total services
-    		return this.totalServices;
+	@Override public int getTotalServices(){
+		return this.totalServices;
 	}
 
 	@Override
-    	public boolean provideService(int user) {
-        	int userIndex = findUserIndex(user);        
-        	int vehicleIndex = findFreeVehicle();
+    	public boolean provideService(int userId, RideType rideType) {
+        	//find user requesting service
+        	int userIndex = findUserIndex(userId);
+        	//some extra checking that im adding
+		if (userIndex == -1)
+			return false;
 
-        	//if there is a free vehicle, assign a random pickup and drop-off location to the new service
-        	//the distance between the pickup and the drop-off location should be at least 3 blocks
+        	IUser user = this.users.get(userIndex);
 
-        	if (vehicleIndex != -1) {
-            		ILocation origin, destination;
+        	//find an available vehicle that satisfies ride conditions
+        	int vehicleIndex = findSuitableVehicle(rideType);
+        	if (vehicleIndex == -1)
+			return false;
 
-		        do {
+        	IVehicle vehicle = this.vehicles.get(vehicleIndex);
 
-		                origin = ApplicationLibrary.randomLocation();
-                		destination = ApplicationLibrary.randomLocation(origin);
+        	//generate random origin and destination, ensure vehicle is not too close to pickup
+        	ILocation origin, destination;
+        	do {
+            		origin = ApplicationLibrary.randomLocation();
+            		destination = ApplicationLibrary.randomLocation(origin);
+        	} while (ApplicationLibrary.distance(origin, vehicle.getLocation()) < ApplicationLibrary.MINIMUM_DISTANCE);
 
-            		} while (ApplicationLibrary.distance(origin, this.vehicles.get(vehicleIndex).getLocation()) < ApplicationLibrary.MINIMUM_DISTANCE);
+        	//mark user as currently in a service
+        	user.setService(true);
 
-		        //update the user status
+        	//create new service request
+        	IService service = new Service(user, origin, destination, rideType);
 
-			this.users.get(userIndex).setService(true);
+        	//assign service to vehicle
+        	vehicle.pickService(service);
 
-            		//create a service with the user, the pickup and the drop-off location
+        	//notify observer
+        	notifyObserver("User " + user.getId() + " requests a " + rideType +  " service from " + service.toString() + ", assigned to " +
+                       		vehicle.getClass().getSimpleName() + " " + vehicle.getId() + " at " + vehicle.getLocation());
 
-            		IService service = new Service(this.users.get(userIndex), origin, destination);
-
-		        //assign the new service to the vehicle
-
-		        this.vehicles.get(vehicleIndex).pickService(service);
-
-		        notifyObserver("User " + this.users.get(userIndex).getId() + " requests a service from " + service.toString() + ", the ride is assigned to " +
-                           this.vehicles.get(vehicleIndex).getClass().getSimpleName() + " " + this.vehicles.get(vehicleIndex).getId() + " at location " +
-                           this.vehicles.get(vehicleIndex).getLocation().toString());
-
-	                //update the counter of services
-            
-			this.totalServices++;
-
-		        return true;
-        	}
-        
-        	return false;
+        	this.totalServices++; //increment active services
+        	return true;
     	}
 
     	@Override
     	public void arrivedAtPickupLocation(IVehicle vehicle) {
-        	//notify the observer a vehicle arrived at the pickup location
-    		notifyObserver(String.format("%-8s", vehicle.getClass().getSimpleName()) + vehicle.getId() + " picks up user " + vehicle.getService().getUser().getId() + " at location " + vehicle.getLocation().toString());
-	}
+        	//notify that vehicle picked up the user
+        	notifyObserver(String.format("%-8s", vehicle.getClass().getSimpleName()) + vehicle.getId() + " picks up user " + vehicle.getService().getUser().getId() +
+               			" at " + vehicle.getLocation() + " [" + vehicle.getService().getRideType() + "]");
 
-	@Override
+        	//only taxis with STANDARD rides can offer shared rides
+        	if (vehicle instanceof Taxi && vehicle.getService().getRideType() == RideType.STANDARD) {
+            		tryOfferSharedRide(vehicle);
+        	}
+    	}
+
+    	@Override
     	public void arrivedAtDropoffLocation(IVehicle vehicle) {
-        	// a vehicle arrives at the drop-off location
+        	IService service = vehicle.getService();
+        	int userId = service.getUser().getId();
+        	int userIndex = findUserIndex(userId);
 
-	        IService service = vehicle.getService();       
-        	int user = service.getUser().getId();
-        	int userIndex = findUserIndex(user);
-
-	        // the taxi company requests the user to rate the service, and updates its status
-
+        	//first passenger rates the service
         	this.users.get(userIndex).rateService(service);
         	this.users.get(userIndex).setService(false);
 
-        	//update the counter of services
+        	//if shared ride AND second passenger not dropped yet → continue trip
+        	if (service.getServiceMode() == ServiceMode.SHARED && service.getSecondDropoffLocation() != null && !service.isSecondPassengerDroppedOff()) {
 
-	        this.totalServices--;
+            		notifyObserver(String.format("%-8s", vehicle.getClass().getSimpleName()) + vehicle.getId() + " drops off user " + userId + 
+                           				" (shared ride, continuing to second dropoff)");
 
-	        notifyObserver(String.format("%-8s",vehicle.getClass().getSimpleName()) + vehicle.getId() + " drops off user " + user);         
+            		//do NOT end service yet → second passenger still inside
+            		return;
+        	}
+
+        	//If shared ride, handle second passenger rating
+        	if (service.getServiceMode() == ServiceMode.SHARED && service.getSecondUser() != null) {
+
+    			int secondUserId = service.getSecondUser().getId();
+            		int secondIdx = findUserIndex(secondUserId);
+
+            		if (secondIdx != -1) {
+                		this.users.get(secondIdx).rateService(service, true);
+                		this.users.get(secondIdx).setService(false);
+            		}
+        	}
+
+        	//service fully completed
+        	this.totalServices--;
+
+        	notifyObserver(String.format("%-8s", vehicle.getClass().getSimpleName()) + vehicle.getId() + " drops off user " + userId +
+                       				(service.getServiceMode() == ServiceMode.SHARED ? " (shared)" : ""));
     	}
 
-	@Override
+    	@Override
+    	public void arrivedAtSecondDropoffLocation(IVehicle vehicle) {
+        	IService service = vehicle.getService();
+        	IUser secondUser = service.getSecondUser();
+
+        	//handle second passenger drop-off
+        	if (secondUser != null) {
+            		int idx = findUserIndex(secondUser.getId());
+
+            		if (idx != -1) {
+                		this.users.get(idx).rateService(service, true);
+                		this.users.get(idx).setService(false);
+            		}
+
+            		//mark second passenger as dropped
+            		service.setSecondPassengerDroppedOff(true);
+
+            		notifyObserver(String.format("%-8s", vehicle.getClass().getSimpleName()) + vehicle.getId() + " drops off second user " 
+							+ secondUser.getId() + " at " + vehicle.getLocation() +
+                           				", continuing to drop off user " + service.getUser().getId());
+
+            		//vehicle will now continue to first passenger dropoff
+        	}
+    	}
+
+    	@Override
     	public void addObserver(IObserver observer) {
-        	// add a observer
-		this.observer = observer;
+        	this.observer = observer;
     	}
 
-	@Override
-    	public void notifyObserver(String message) {
-        	// send a message to the observer
-    		this.observer.updateObserver(message);
-	}
+    	@Override
+   	 public void notifyObserver(String message) {
+        	//send updates to observer
+        	this.observer.updateObserver(message);
+    	}
 
-	private int findFreeVehicle() {
-        	// returns the index of a free vehicle in this.vehicles
-    		for (int i = 0; i < this.vehicles.size(); i++) {
-            		if (this.vehicles.get(i).isFree()) {
-                		return i;
+    	// =============== Shared ride logic ==============
+
+    	private void tryOfferSharedRide(IVehicle vehicle) {
+        	IService service = vehicle.getService();
+
+        	for (IUser candidate : this.users) {
+
+            		//candidate must be free and not the same user
+            		if (candidate.getService() || candidate.getId() == service.getUser().getId())
+				continue;
+
+    			//simulate candidate being near vehicle
+            		ILocation candidateLocation = ApplicationLibrary.randomLocation(vehicle.getLocation());
+
+            		if (ApplicationLibrary.distance(vehicle.getLocation(), candidateLocation) > ApplicationLibrary.MINIMUM_DISTANCE)
+				continue;
+
+            		//random acceptance (~50% chance each)
+           		boolean currentAccepts   = ApplicationLibrary.rand() % 2 == 0;
+            		boolean candidateAccepts = ApplicationLibrary.rand() % 2 == 0;
+
+            		if (currentAccepts && candidateAccepts) {
+
+                		//generate second dropoff location
+                		ILocation secondDropoff = ApplicationLibrary.randomLocation(vehicle.getLocation());
+
+                		//add second passenger to the ride
+                		vehicle.pickSharedService(candidate, secondDropoff);
+
+                		notifyObserver("Shared ride offered and accepted: user " + service.getUser().getId() + " and user " +  candidate.getId() + " sharing " + vehicle.getClass().getSimpleName() + 
+                               			" " + vehicle.getId() + " — second dropoff at " + secondDropoff);
+
+                		return; //only one extra passenger allowed
             		}
         	}
-        	return -1;
-	}
+    	}
 
+    	// ================== Helpers ==================
+
+    	//finds first available vehicle that matches ride type conditions
+    	private int findSuitableVehicle(RideType rideType) {
+        	int bestIndex = -1;
+
+        	for (int i = 0; i < this.vehicles.size(); i++) {
+            		IVehicle v = this.vehicles.get(i);
+
+            		if (!v.isFree())
+				continue;
+
+            		//pink rides require special vehicles
+            		if (rideType == RideType.PINK && !v.canOfferPinkRide())
+				continue;
+
+            		bestIndex = i;
+           		break; //take first suitable vehicle
+        	}
+        	return bestIndex;
+    	}
+
+    	//finds user index by ID
     	private int findUserIndex(int id) {
-        	// returns the index of the user id in this.users
-    		for (int i = 0; i < this.users.size(); i++) {
-            		if (this.users.get(i).getId() == id) {
-                		return i;
-            		}
+        	for (int i = 0; i < this.users.size(); i++) {
+            		if (this.users.get(i).getId() == id)
+				return i;
         	}
         	return -1;
-	}
+    	}
 }
