@@ -1,165 +1,191 @@
 package taxify;
 
 public abstract class Vehicle implements IVehicle {
-    private int id;
-    private ITaxiCompany company;
-    private IService service;
-    private VehicleStatus status;
-    private ILocation location;
-    private ILocation destination;
-    private IStatistics statistics;
-    private IRoute route;
-        
-    public Vehicle(int id, ILocation location) {        
-        this.id = id;
-        this.service = null;
-        this.status = VehicleStatus.FREE;
-        this.location = location;        
-        this.destination = ApplicationLibrary.randomLocation(this.location);
-        this.statistics = new Statistics();
-        this.route = new Route(this.location, this.destination);
-    }
+        private int id;
+        private IDriver driver;
+        private ITaxiCompany company;
+        private IService service;
+        private VehicleStatus status;
+        private ILocation location;
+        private ILocation destination;
+        private IStatistics statistics;
+        private IRoute route;
 
-    @Override
-    public int getId() {
-        return this.id;
-    }
- 
-    @Override
-    public ILocation getLocation() {
-        return this.location;
-    }
-
-    @Override
-    public ILocation getDestination() {
-        return this.destination;
-    }
-    
-    @Override
-    public IService getService() {
-        return this.service;
-    }
-    
-    @Override
-    public IStatistics getStatistics() {
-        return this.statistics;
-    }
-    
-    @Override
-    public void setCompany(ITaxiCompany company) {
-        this.company = company;
-    }
-    
-    @Override
-    public void pickService(IService service) {
-        // pick a service, set destination to the service pickup location, and status to "pickup"
-        
-        this.service = service;
-        this.destination = service.getPickupLocation();
-        this.route = new Route(this.location, this.destination);        
-        this.status = VehicleStatus.PICKUP;
-    }
-
-    @Override
-    public void startService() {
-        // set destination to the service drop-off location, and status to "service"
-        this.destination = this.service.getDropoffLocation();
-        this.route = new Route(this.location, this.destination);
-	this.status = VehicleStatus.SERVICE;
-        
-    }
-
-    @Override
-    public void endService() {
-        // update vehicle statistics
-        
-        this.statistics.updateBilling(this.calculateCost());
-        this.statistics.updateDistance(this.service.calculateDistance());
-        this.statistics.updateServices();
-        
-        // if the service is rated by the user, update statistics
-        
-        if (this.service.getStars() != 0) {
-            this.statistics.updateStars(this.service.getStars());
-            this.statistics.updateReviews();
+        public Vehicle(int id, IDriver driver, ILocation location) {
+                this.id = id;
+                this.driver = driver;
+                this.service = null;
+                this.status = VehicleStatus.FREE;
+                this.location = location;
+                this.destination = ApplicationLibrary.randomLocation(this.location);
+                this.statistics = new Statistics();
+                this.route = new Route(this.location, this.destination);
         }
-        
-        // set service to null, and status to "free"
-        
-        this.service = null;
-        this.destination = ApplicationLibrary.randomLocation(this.location);
-        this.route = new Route(this.location, this.destination);
-        this.status = VehicleStatus.FREE;
-    }
 
-    @Override
-    public void notifyArrivalAtPickupLocation() {
-        // notify the company that the vehicle is at the pickup location and start the service
-        this.company.arrivedAtPickupLocation(this);
-        this.startService();
-    }
-        
-    @Override
-    public void notifyArrivalAtDropoffLocation() {
-        // notify the company that the vehicle is at the drop off location and end the service
-        this.company.arrivedAtDropoffLocation(this);
-        this.endService();
-     }
-        
-    @Override
-    public boolean isFree() {
-        // returns true if the status of the vehicle is "free" and false otherwise
-        if (this.status == VehicleStatus.FREE) {
-            return true;
-        } else {
-            return false;
+        @Override 
+        public int getId(){ 
+                return this.id;
         }
-    }   
+        @Override 
+        public ILocation getLocation(){ 
+                return this.location;
+        }
+        @Override public ILocation getDestination(){ 
+                return this.destination; 
+        }
+        @Override public IService getService(){ 
+                return this.service;
+        }
+        @Override public IStatistics getStatistics(){
+                return this.statistics;
+        }
+        @Override public IDriver getDriver(){ 
+                return this.driver;
+        }
 
-    
-    @Override
-    public void move() {
-        // get the next location from the driving route
-        
-        this.location = this.route.getNextLocation();        
-        
-        // if the route has more locations the vehicle continues its route, otherwise the vehicle has arrived to a pickup or drop off location
-        
-        if (!this.route.hasLocations()) {
-            if (this.service == null) {
-                // the vehicle continues its random route
+        @Override
+        public boolean canOfferPinkRide() {
+                return this.driver != null && this.driver.getGender() == 'F';
+        }
 
+        @Override
+        public void setCompany(ITaxiCompany company) {
+                this.company = company;
+        }
+
+        @Override
+        public void pickService(IService service) {
+                this.service = service;
+                this.destination = service.getPickupLocation();
+                this.route = new Route(this.location, this.destination);
+                this.status = VehicleStatus.PICKUP;
+        }
+
+        @Override
+        public void pickSharedService(IUser secondUser, ILocation secondDropoff) {
+                //accept a second passenger mid-ride (vehicle is already in SERVICE status)
+                this.service.setSecondUser(secondUser);
+                this.service.setSecondDropoffLocation(secondDropoff);
+                secondUser.setService(true);
+        }
+
+        @Override
+        public void startService() {
+                this.destination = this.service.getDropoffLocation();
+                this.route = new Route(this.location, this.destination);
+                this.status = VehicleStatus.SERVICE;
+        }
+
+        @Override
+        public void endService() {
+                //update driver rating if stars given
+                if (this.service.getStars() != 0) {
+                        this.driver.updateRating(this.service.getStars());
+                }
+
+                //shared ride, meaning apply discount (20%) to billing & handle second passenger stats
+                double cost = this.calculateCost();
+                if (this.service.getServiceMode() == ServiceMode.SHARED) {
+                        cost = cost * 0.80; // 20% shared discount
+                }
+
+                this.statistics.updateBilling(cost);
+                this.statistics.updateDistance(this.service.calculateDistance());
+                this.statistics.updateServices();
+
+                if (this.service.getStars() != 0) {
+                        this.statistics.updateStars(this.service.getStars());
+                        this.statistics.updateReviews();
+                }
+
+                //second passenger rating
+                if (this.service.getServiceMode() == ServiceMode.SHARED &&
+                        this.service.getSecondStars() != 0) {
+                        this.statistics.updateStars(this.service.getSecondStars());
+                        this.statistics.updateReviews();
+                        this.driver.updateRating(this.service.getSecondStars());
+                }
+
+                this.service = null;
                 this.destination = ApplicationLibrary.randomLocation(this.location);
                 this.route = new Route(this.location, this.destination);
+                this.status = VehicleStatus.FREE;
+        }
+
+        @Override
+        public boolean isFree() {
+                return this.status == VehicleStatus.FREE;
+        }
+
+        @Override
+        public boolean isInService() {
+                return this.status == VehicleStatus.SERVICE;
+        }
+
+        @Override
+        public void notifyArrivalAtPickupLocation() {
+                this.company.arrivedAtPickupLocation(this);
+                this.startService();
+        }
+
+        @Override
+        public void notifyArrivalAtDropoffLocation() {
+                this.company.arrivedAtDropoffLocation(this);
+                this.endService();
+        }
+
+        @Override
+        public void move() {
+            //empty route means rebuild and skip this tick
+            if (!this.route.hasLocations()) {
+                    this.destination = ApplicationLibrary.randomLocation(this.location);
+                    this.route = new Route(this.location, this.destination);
+                    return;
             }
-            else {
-                // check if the vehicle has arrived to a pickup or drop off location
 
-                ILocation origin = this.service.getPickupLocation();
-                ILocation destination = this.service.getDropoffLocation();
+            this.location = this.route.getNextLocation();
 
-                if (this.location.getX() == origin.getX() && this.location.getY() == origin.getY()) {
+            if (!this.route.hasLocations()) {
+                    if (this.service == null) {
+                            this.destination = ApplicationLibrary.randomLocation(this.location);
+                            this.route = new Route(this.location, this.destination);
+                    } else {
+                            ILocation origin      = this.service.getPickupLocation();
+                            ILocation dropoff     = this.service.getDropoffLocation();
+                            ILocation dropoff2    = this.service.getSecondDropoffLocation();
 
-                    notifyArrivalAtPickupLocation();
+                            if (this.location.getX() == origin.getX() && this.location.getY() == origin.getY()) {
+                                    notifyArrivalAtPickupLocation();
 
-                } else if (this.location.getX() == destination.getX() && this.location.getY() == destination.getY()) {
+                            } else if (dropoff2 != null && !this.service.isSecondPassengerDroppedOff() &&
+                                    this.location.getX() == dropoff2.getX() && this.location.getY() == dropoff2.getY()) {
+                                    //enhanced shared: drop second passenger first (dropoff2 comes before dropoff1
+                                    //only if the company arranged it that way; here we check both)
+                                    this.company.arrivedAtSecondDropoffLocation(this);
 
-                    notifyArrivalAtDropoffLocation();
-
-                }        
+                            } else if (this.location.getX() == dropoff.getX() && this.location.getY() == dropoff.getY()) {
+                                    notifyArrivalAtDropoffLocation();
+                            }
+                    }
             }
         }
-    }
 
-    @Override
-    public double calculateCost() {
-        return this.service.calculateDistance();
-    }
+        @Override
+        public double calculateCost() {
+                return this.service.calculateDistance();
+        }
 
-    @Override
-    public String toString() {
-        return this.id + " at " + this.location + " driving to " + this.destination +
-               ((this.status == VehicleStatus.FREE) ? " is free with path " + this.route.toString(): ((this.status == VehicleStatus.PICKUP) ?
-               " to pickup user " + this.service.getUser().getId() : " in service "));
-    }    
+        @Override
+        public String toString() {
+                String tag = "";
+                if (this.service != null) {
+                        tag = " [" + this.service.getRideType() + "]";
+                        if (this.service.getServiceMode() == ServiceMode.SHARED)
+                                tag += "[SHARED]";
+                }
+                return this.id + " at " + this.location + " driving to " + this.destination + tag +
+                        ((this.status == VehicleStatus.FREE)    ? " is free with path " + this.route.toString() :
+                        ((this.status == VehicleStatus.PICKUP)  ? " to pickup user " + this.service.getUser().getId() :
+                                                            " in service "));
+        }
 }
